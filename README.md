@@ -7,15 +7,23 @@ Only tested on one PC: RX 9070 XT, Ryzen 7 9700X, 32 GB RAM, Windows 11 build 26
 ## Results
 
 <!-- results -->
-Testing is still going on. First numbers for Qwen4-35B-A3B 3.65 bpw (128k context, 160 of 256 experts per layer on the CPU, DFlash2 drafting):
+### Qwen4-35B-A3B was slow for a boring reason, and there is a one-line fix
 
-| Run | Coding prompt | Reading a 24.8k-token prompt | Load |
+3.65 bpw, 128k context, 160 of 256 experts per layer on the CPU, DFlash2 drafting, 14 GB RAM limit, 2 GB of VRAM kept free. Every row passed the chat and recall checks, and all 12 coding answers were valid Python.
+
+| Setting | 12 coding tasks, median | Time per decode step | Reading a 24.8k-token prompt |
 |---|---:|---:|---:|
-| First run ever, kernels still compiling | 74.2 tok/s | 833 tok/s | 95 s |
-| 16 GB RAM limit | 89.3 tok/s | 817 tok/s | 33 s |
-| 14 GB RAM limit | 94.5 tok/s | 865 tok/s | 33 s |
+| Defaults (3 runs) | 95.5, 105.7, 103.8 tok/s | 60-62 ms | 880-900 tok/s |
+| `EXL3_MOE_HOST_CORES=3` | **148.4 tok/s** | **42 ms** | **2,909 tok/s** |
+| `EXL3_MOE_HOST_LPS=1,3,5,7,9,11,13,14,15` | 141.1 tok/s | 42 ms | 2,875 tok/s |
 
-The same PC and settings on Fedora gave 146 tok/s. All three WSL2 runs passed the chat, coding and recall checks. RAM isn't the cause of the gap: 14 GB was as fast as 16 GB, with almost no SSD reads.
+By default ExLlamaV3 gives its CPU experts 7 of the 8 cores and squeezes everything else onto the last one. On WSL2, three extra native threads in the server spin all the time, most likely [librocdxg](https://github.com/ROCm/librocdxg)'s, which turns GPU packets into Windows submissions in software. They ended up on that same core, and the main thread spent 51% of its time waiting for a CPU. Giving the host side more cores fixes it, and the experts barely miss the ones they lose.
+
+tok/s depends on how many drafted tokens each task accepts, so time per step is the steadier number.
+
+What it was not: RAM (14 GB was as fast as 16 GB), the GPU waiting for the CPU experts (0.03 ms median per layer), 4K pages (the experts are on 2 MB pages), or reading the n-gram table from the SSD (a 1 GB cache changed nothing). Moving the drafter's codebooks into VRAM didn't clearly help either.
+
+Raw numbers per run are in [`results/`](results).
 <!-- /results -->
 
 ## How a run works

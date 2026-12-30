@@ -38,6 +38,11 @@ function Guard-Problem {
     $f = Get-Item (Join-Path $GuardDir 'gpu.csv') -ErrorAction SilentlyContinue
     if (-not $f -or ((Get-Date) - (Get-Item $f.FullName).LastWriteTime).TotalSeconds -gt 30) { return "the GPU guard isn't running (no fresh $GuardDir\gpu.csv); see README.md" }
 }
+function VramFree {    # MiB free as ROCm counts it, from the guard's last reading; -1 if that is old
+    $l = ((Get-Content (Join-Path $GuardDir 'gpu.csv') -Tail 1) -split ',')
+    if (((Get-Date) - [datetime]$l[0]).TotalSeconds -gt 10) { return -1 }
+    [int]$l[6] - 177
+}
 function ToWsl([string]$p) { '/mnt/' + $p.Substring(0, 1).ToLower() + ($p.Substring(2) -replace '\\', '/') }
 
 # Guest CMD ARGS...: run guest.sh as root, output on screen and in guest.log; exit code in $script:rc
@@ -140,14 +145,15 @@ function Set-Memory([int]$gb) {    # .wslconfig memory for the next VM; the orig
     [IO.File]::WriteAllText($wslConfig, $t, (New-Object Text.UTF8Encoding $false))
 }
 
-function Settle {    # stop WSL and wait until Windows has its memory back
+function Settle {    # stop WSL and wait until Windows has its memory and VRAM back
     if (@(& wsl.exe --list --running --quiet | Where-Object { $_.Trim() -and $_.Trim() -ne $script:name -and $_ -notmatch ' ' }).Count) { throw 'another WSL distro is running' }
     & wsl.exe --shutdown
     foreach ($i in 1..40) {
         $o = Get-CimInstance Win32_OperatingSystem
-        if ($o.FreeVirtualMemory / 1MB -ge 38 -and $o.FreePhysicalMemory / 1MB -ge 18) { break }
+        if ($o.FreeVirtualMemory / 1MB -ge 38 -and $o.FreePhysicalMemory / 1MB -ge 18 -and (VramFree) -ge 13000) { Start-Sleep -Seconds 3; return }
         Start-Sleep -Seconds 3
     }
+    if ((VramFree) -lt 13000) { throw "only $(VramFree) MiB of VRAM is free before the run" }
 }
 
 function Run-Experiment($e) {
@@ -162,7 +168,7 @@ function Run-Experiment($e) {
         Settle
         if ($e.wsl_memory_gb) { Set-Memory ([int]$e.wsl_memory_gb) }
         # 2 GiB of VRAM stay empty on top of what Windows uses now. The margin is for GPU memory outside PyTorch's pool
-        $cardMiB = 16191; $freeMiB = [int]((Get-Content (Join-Path $GuardDir 'gpu.csv') -Tail 1) -split ',')[6] - 177
+        $cardMiB = 16191; $freeMiB = VramFree
         $margin = if ($e.vram_margin) { [int]$e.vram_margin } else { 1000 }
         $r.vram_reserve_mib = $cardMiB - $freeMiB + 2048 + $margin; $r.vram_free_before_mib = $freeMiB
         Note "VRAM: $freeMiB MiB free now, $($r.vram_reserve_mib) MiB kept out of the model's pool"

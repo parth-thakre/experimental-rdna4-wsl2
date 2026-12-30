@@ -24,3 +24,7 @@ if sys.argv[0] == "main.py" and os.environ.get("RDNA4_VRAM_RESERVE_MIB"):
         reserve_vram(int(os.environ["RDNA4_VRAM_RESERVE_MIB"]))
     except Exception as error:
         raise SystemExit(f"Cannot reserve VRAM: {error}") from error
+
+if sys.argv[0] == "main.py" and os.environ.get("WSL_HOST_PROF") == "1":
+    import hostprof
+    hostprof.start()

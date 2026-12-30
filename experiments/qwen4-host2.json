@@ -1,0 +1,5 @@
+[
+  {"id": "host-cores-2", "weights": ["Qwen4-35B-A3B-EXL3-3.65bpw", "Qwen4-35B-A3B-DFlash2-bf16"], "env": ["MODEL=qwen4", "CTX=128k", "BATCH=1", "SPLIT=160", "VISION=0", "EXL3_MOE_HOST_CORES=2"], "effort": "none", "ram_gb": 14, "prompt_tokens": 24000, "soak": true},
+  {"id": "base-4", "weights": ["Qwen4-35B-A3B-EXL3-3.65bpw", "Qwen4-35B-A3B-DFlash2-bf16"], "env": ["MODEL=qwen4", "CTX=128k", "BATCH=1", "SPLIT=160", "VISION=0"], "effort": "none", "ram_gb": 14, "prompt_tokens": 24000, "soak": true},
+  {"id": "host-cores-2-repeat", "weights": ["Qwen4-35B-A3B-EXL3-3.65bpw", "Qwen4-35B-A3B-DFlash2-bf16"], "env": ["MODEL=qwen4", "CTX=128k", "BATCH=1", "SPLIT=160", "VISION=0", "EXL3_MOE_HOST_CORES=2"], "effort": "none", "ram_gb": 14, "prompt_tokens": 24000, "soak": true}
+]
