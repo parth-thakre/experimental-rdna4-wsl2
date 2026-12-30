@@ -69,6 +69,20 @@ NemoChonk wasn't tried. It needs more RAM than this PC has to spare in Windows.
 tok/s depends on how many drafted tokens each task accepts, so time per step is the steadier number. Raw numbers per run are in [`results/`](results).
 <!-- /results -->
 
+## Just run Glimmer
+
+[`glimmer/`](glimmer) starts Glimmer on Radiance Wave 3 with 64k context and keeps it running for your apps. It doesn't need the Linux drive, the test runner or administrator rights: the weights are downloaded into the WSL distro on C:.
+
+1. If you have no `rdna4-moe` distro yet: `wsl --install Ubuntu-24.04 --name rdna4-moe --no-launch`
+2. Put these in one folder without spaces in its path, like `C:\rdna4-glimmer`: `glimmer.ps1`, `glimmer.sh`, `radiance/glimmer-wave3.yaml`, and the `glimmer-wave3.tar`, `librocdxg-1.2.2.so` and `wslkfd.so` from step 4 of [Running the tests](#running-the-tests)
+3. Run setup once. It downloads 17.9 GB, wants 25 GB free on C:, and can resume:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File C:\rdna4-glimmer\glimmer.ps1 -Setup
+```
+
+Then double-click **Start Glimmer** on the desktop. The API is at `http://127.0.0.1:8096/v1` (OpenAI-compatible, no key), and the model is called `glimmer-coder393-wave3`. Closing the window stops it. It leaves 2 GiB of VRAM free on top of what Windows uses when it starts. The GPU guard below is only for the tests and doesn't run with it.
+
 ## How a run works
 
 `run.ps1` goes through a list of experiments in [`experiments/`](experiments). Each one gets a fresh WSL VM, loads the model, and runs:
@@ -96,7 +110,7 @@ The weights sit on a Linux btrfs drive that WSL borrows. Before anything touches
 
 This has worked here. It's your disk and your risk, though, so have a backup.
 
-## Running it
+## Running the tests
 
 This is a test runner, not an app: it loads a model, measures it and shuts it down.
 
