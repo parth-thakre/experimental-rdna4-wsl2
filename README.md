@@ -2,7 +2,7 @@
 
 Running ExLlamaV3 and Radiance models in **real WSL2 on a Radeon RX 9070 XT**. This is the messy test bench next to [rdna4-lab](https://github.com/parth-thakre/rdna4-lab), which is the thing you should install. Expect rough edges.
 
-Only tested on one PC: RX 9070 XT, Ryzen 7 9700X, 32 GB RAM, Windows 11 build 26300, WSL 3.0.5, Adrenalin 32.0.32031.5009. The **RX 9060 XT is untested**.
+Only tested on one PC: RX 9070 XT, Ryzen 7 9700X, 32 GB RAM, Windows 11 build 26300, WSL 3.0.5, Adrenalin 32.0.32031.5009. The **RX 9060 XT itself is untested**, see [below](#rx-9060-xt-the-code-path-works-the-card-is-untested).
 
 ## Results
 
@@ -17,8 +17,10 @@ Muse-Glimmer 1.5 30B, thinking off, one request at a time.
 |---|---:|---:|---:|---:|---:|---:|
 | Radiance Wave 3 | 32k | **255.6 tok/s** | 253 tok/s | 1,583 tok/s | 22,385 tokens | 2,219 MiB |
 | Radiance Wave 3 | 64k | **250.9 tok/s** | 253 tok/s | 1,578 tok/s | 58,881 tokens | 2,058 MiB |
+| ExLlamaV3, 3.0 bpw | 32k | 210.7 tok/s | 187 tok/s | 1,969 tok/s | 28,071 tokens | 2,085 MiB |
+| ExLlamaV3, 3.0 bpw | 64k | 210.6 tok/s | 187 tok/s | 1,526 tok/s | 58,881 tokens | 2,176 MiB |
 
-rdna4-lab measured 252 to 257 tok/s for the same engine and weights on Linux, on other coding prompts. 128k didn't fit with 2 GiB free.
+rdna4-lab measured 252 to 257 tok/s for the same engine and weights on Linux, on other coding prompts. 64k is about the limit with 2 GiB free: 128k went under it, and with a 96k setting Radiance only had room for about 57,500 tokens. Host-memory launch chaining made no difference, and 512-token batches used too much VRAM.
 
 Radiance needs four things to start in WSL2, and `guest.sh` does all of them:
 
@@ -29,7 +31,13 @@ Radiance needs four things to start in WSL2, and `guest.sh` does all of them:
 
 The stock 2.13.0 image also needs the ROCm 7.2 runtime from the Wave 3 image, since its own is newer than librocdxg supports.
 
-ExLlamaV3 with the 3.0 bpw quant did 212 tok/s on the coding prompt, but ran out of memory on the long prompts with 2 GiB free, so it hasn't passed yet.
+ExLlamaV3 needs `EXL3_INT8_SLICE_N=2048` here. Without it, long prompts run out of memory on a 256 MiB scratch buffer for the drafter.
+
+### RX 9060 XT: the code path works, the card is untested
+
+I don't have a 9060 XT. What I can do is tell ROCm that my card is a `gfx1200`, the 9060 XT's chip (`HSA_OVERRIDE_GFX_VERSION=12.0.0`), so the engine loads the code a 9060 XT would run. With stock Radiance 2.13.0, Glimmer at 8k context passed everything that way, and its answers to all five test prompts were identical to a normal run on the same settings.
+
+That says the software side should work. It says nothing about speed (the 9060 XT has half the compute units and half the memory bandwidth), its driver, or how much fits. The Wave 3 image is built for `gfx1201` only, and I haven't tried ExLlamaV3 as `gfx1200`. If you have a 16 GB 9060 XT and want to try, open an issue.
 
 ### Qwen4-35B-A3B: one setting fixes the slowdown
 

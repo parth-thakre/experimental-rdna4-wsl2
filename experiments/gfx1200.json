@@ -1,4 +1,4 @@
 [
-  {"id": "stock-8k-as-gfx1200", "engine": "radiance", "image": "glimmer-stock", "file": "glimmer-1.5-coder393-iq4r-s-v4-calib-i8head.rad", "ctx": 8192, "slots": 1, "batch": 256, "env": ["HSA_OVERRIDE_GFX_VERSION=12.0.0"], "effort": "radiance-direct", "ram_gb": 10, "vram_margin": 250, "prompt_tokens": 5000, "soak": true},
-  {"id": "stock-8k-as-gfx1201", "engine": "radiance", "image": "glimmer-stock", "file": "glimmer-1.5-coder393-iq4r-s-v4-calib-i8head.rad", "ctx": 8192, "slots": 1, "batch": 256, "env": [], "effort": "radiance-direct", "ram_gb": 10, "vram_margin": 250, "prompt_tokens": 5000, "soak": true}
+  {"id": "stock-8k-b64-as-gfx1200", "engine": "radiance", "image": "glimmer-stock", "file": "glimmer-1.5-coder393-iq4r-s-v4-calib-i8head.rad", "ctx": 8192, "slots": 1, "batch": 64, "env": ["HSA_OVERRIDE_GFX_VERSION=12.0.0"], "effort": "radiance-direct", "ram_gb": 10, "vram_margin": 150, "prompt_tokens": 5000, "soak": true},
+  {"id": "stock-8k-b64-as-gfx1201", "engine": "radiance", "image": "glimmer-stock", "file": "glimmer-1.5-coder393-iq4r-s-v4-calib-i8head.rad", "ctx": 8192, "slots": 1, "batch": 64, "env": [], "effort": "radiance-direct", "ram_gb": 10, "vram_margin": 150, "prompt_tokens": 5000, "soak": true}
 ]
