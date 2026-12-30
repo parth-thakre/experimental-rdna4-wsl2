@@ -1,0 +1,7 @@
+config.env
+repo/
+*.log
+rocminfo.txt
+dmesg.txt
+wslconfig.*
+__pycache__/

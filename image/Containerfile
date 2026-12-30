@@ -1,0 +1,15 @@
+# WSL2 runtime for the Qwen4 / NemoChonk run: the recipe's published image (Ubuntu 24.04, PyTorch ROCm wheel, ExLlamaV3
+# 43705b78 + RDNA4 patch built for gfx1201, TabbyAPI) plus the two pieces WSL needs: AMD's HSA runtime and librocdxg.
+FROM ghcr.io/parth-thakre/exl3-rdna4@sha256:abb2ad36713680a2c06b413b773deff21a1782bd76133e72e6a37b8ae361e89d
+USER root
+ENV DEBIAN_FRONTEND=noninteractive
+COPY rocdxg-roct_1.2.0_amd64.deb /tmp/
+RUN apt-get update && apt-get install -y --no-install-recommends curl gpg procps kmod \
+ && install -d /etc/apt/keyrings && curl -fsSL https://repo.radeon.com/rocm/rocm.gpg.key | gpg --dearmor -o /etc/apt/keyrings/rocm.gpg \
+ && echo 'deb [arch=amd64 signed-by=/etc/apt/keyrings/rocm.gpg] https://repo.radeon.com/rocm/apt/7.2.1 noble main' > /etc/apt/sources.list.d/rocm.list \
+ && printf 'Package: *\nPin: release o=repo.radeon.com\nPin-Priority: 600\n' > /etc/apt/preferences.d/rocm \
+ && apt-get update && apt-get install -y --no-install-recommends rocm-core hsa-rocr rocminfo \
+ && apt-get install -y /tmp/rocdxg-roct_1.2.0_amd64.deb \
+ && rm -rf /var/lib/apt/lists/* /tmp/*.deb \
+ && (getent passwd 1000 && userdel -r ubuntu || true) && useradd -u 1000 -m -s /bin/bash moe \
+ && mkdir -p /opt/recipe/models /results && ls -la /opt/rocm/lib | head -30 && ls -l /opt/rocm/bin && ldconfig -p | grep -E 'rocdxg|libhsa'

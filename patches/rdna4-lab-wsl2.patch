@@ -1,0 +1,337 @@
+diff -ru a/serve/run_tabby_nemochonk.sh b/serve/run_tabby_nemochonk.sh
+--- a/serve/run_tabby_nemochonk.sh	2026-12-31 00:34:55.900905163 +0530
++++ b/serve/run_tabby_nemochonk.sh	2026-12-31 00:34:55.903043609 +0530
+@@ -21,6 +21,7 @@
+ #   DRAFT=none serve/run_tabby_nemochonk.sh           no drafting
+ #   PINNED=1 serve/run_tabby_nemochonk.sh             pinned host arena (EXL3_MOE_EXPERT_CACHE=1 pins 256 MiB chunks automatically)
+ #   BALANCE=0 serve/run_tabby_nemochonk.sh            uniform per-layer CPU split (default 1 uses saved expert profile when warm)
++#   RECURRENT_CACHE=256 serve/run_tabby_nemochonk.sh  sysmem_recurrent_cache in MiB (used by WSL2)
+ #
+ # TabbyAPI ignores command-line settings when given --config, so this script refuses extra arguments and applies
+ # environment overrides to a temporary copy in logs/. NEMOCHONK_CONFIG selects another config file (the container uses
+@@ -31,7 +32,7 @@
+ TABBY_TREE=${TABBY_TREE:-${TABBY_DIR:-$ROOT/tabbyAPI}}
+ die() { echo "run_tabby_nemochonk.sh: $*" >&2; exit 1; }
+ if [ $# -gt 0 ]; then
+-    echo "run_tabby_nemochonk.sh: TabbyAPI ignores command-line settings with --config; edit $CONFIG (or set CTX / BATCH / SPLIT / CHUNK / VISION / DRAFT / PINNED / BALANCE / NOSWAP)" >&2
++    echo "run_tabby_nemochonk.sh: TabbyAPI ignores command-line settings with --config; edit $CONFIG (or set CTX / BATCH / SPLIT / CHUNK / VISION / DRAFT / PINNED / BALANCE / NOSWAP / RECURRENT_CACHE)" >&2
+     exit 2
+ fi
+ [ -f "$CONFIG" ] || die "no config at $CONFIG"
+@@ -68,6 +69,12 @@
+     edits+=(-e "s/^  chunk_size: [0-9]+$/  chunk_size: $CHUNK/")
+     tag+=".c$CHUNK"
+ fi
++if [ -n "${RECURRENT_CACHE:-}" ]; then
++    [[ $RECURRENT_CACHE =~ ^[0-9]{1,6}$ ]] || die "RECURRENT_CACHE should be MiB like 256 or 1024, not $RECURRENT_CACHE"
++    grep -Eq '^  sysmem_recurrent_cache: [0-9]+$' "$CONFIG" || die "$CONFIG has no sysmem_recurrent_cache line to change for RECURRENT_CACHE"
++    edits+=(-e "s/^  sysmem_recurrent_cache: [0-9]+$/  sysmem_recurrent_cache: $RECURRENT_CACHE/")
++    tag+=".rc$RECURRENT_CACHE"
++fi
+ draft_line() {
+     if grep -Eq "^  $1:" "$CONFIG"; then edits+=(-e "s/^  $1:([[:space:]].*)?$/  $1: $2/")
+     else edits+=(-e "/^  draft_mode:/a\\  $1: $2"); fi
+@@ -185,7 +192,7 @@
+     out=$(mktemp "$ROOT/logs/config.nemochonk$tag.XXXXXX.yml") || exit 1
+     sed -E "${edits[@]}" "$CONFIG" > "$out" || exit 1
+     CONFIG=$out
+-    echo "run_tabby_nemochonk.sh: ${CTX:+context $CTX }${BATCH:+batch $BATCH }${SPLIT:+split $SPLIT }${CHUNK:+chunk $CHUNK }${VISION:+vision $VISION }${DRAFT:+draft $DRAFT }${PINNED:+pinned $PINNED }($CONFIG)"
++    echo "run_tabby_nemochonk.sh: ${CTX:+context $CTX }${BATCH:+batch $BATCH }${SPLIT:+split $SPLIT }${CHUNK:+chunk $CHUNK }${VISION:+vision $VISION }${DRAFT:+draft $DRAFT }${PINNED:+pinned $PINNED }${RECURRENT_CACHE:+recurrent_cache $RECURRENT_CACHE }($CONFIG)"
+ fi
+ grep -q '^  cpu_moe_split_experts: 0$' "$CONFIG" && unset EXL3_MOE_CPU_SPLIT
+ # NemoChonk uses NoPE Sparse MQA (not GQA Q4W); Q4W=0 is faster and tested across every benchmark.
+@@ -204,7 +211,7 @@
+ # Read the 1.5 GB token table from disk as needed: with image input it doesn't fit in 32 GB of RAM as well. Same speed.
+ export EXL3_EMBED_STREAM=${EXL3_EMBED_STREAM:-1}
+ noswap=${NOSWAP:-1}
+-unset CTX BATCH SPLIT CHUNK VISION DRAFT PINNED BALANCE NOSWAP
++unset CTX BATCH SPLIT CHUNK VISION DRAFT PINNED BALANCE NOSWAP RECURRENT_CACHE
+ # On Linux hosts with a user systemd instance, keep the server's registered CPU-expert arena out of swap so the kernel
+ # does not evict GPU-accessible pages and stall KFD queues. Probe scope creation first so a refused scope falls back
+ # cleanly to direct exec; skipped automatically inside containers or when NOSWAP=0.
+diff -ru a/serve/run_tabby_qwen4.sh b/serve/run_tabby_qwen4.sh
+--- a/serve/run_tabby_qwen4.sh	2026-12-31 00:34:55.917904903 +0530
++++ b/serve/run_tabby_qwen4.sh	2026-12-31 00:34:55.919801404 +0530
+@@ -14,9 +14,11 @@
+ #   DRAFT=none serve/run_tabby_qwen4.sh          no drafting (DRAFT=dflash2 sets the DFlash2 drafter's settings)
+ #   NGRAM_RAM=1 serve/run_tabby_qwen4.sh         load the 20.8 GB n-gram table into system RAM (needs 48-64 GB RAM)
+ #   PINNED=1 serve/run_tabby_qwen4.sh            pinned host arena (slower decode on stock kernels without shmem THP; faster prefill)
++#   CHUNK=1024 RECURRENT_CACHE=1024  override chunk_size or sysmem_recurrent_cache (used by WSL2)
+ #
+ # TabbyAPI ignores command-line settings when it is given --config, so settings live in the config file and this
+-# script refuses extra arguments. CTX, BATCH, SPLIT, VISION, DRAFT, NGRAM_RAM and PINNED work by writing a copy of the
++# script refuses extra arguments. CTX, BATCH, SPLIT, VISION, DRAFT, NGRAM_RAM, PINNED, CHUNK
++# and RECURRENT_CACHE work by writing a copy of the
+ # config with those values to logs/; unset, they leave the config's value. QWEN4_CONFIG picks another config file (the
+ # container uses container/config.qwen4.yml). TABBY_TREE (or TABBY_DIR) is the TabbyAPI checkout, as in run_tabby.sh.
+ ROOT=$(cd "$(dirname "$0")/.." && pwd)
+@@ -24,7 +26,7 @@
+ TABBY_TREE=${TABBY_TREE:-${TABBY_DIR:-$ROOT/tabbyAPI}}
+ die() { echo "run_tabby_qwen4.sh: $*" >&2; exit 1; }
+ if [ $# -gt 0 ]; then
+-    echo "run_tabby_qwen4.sh: TabbyAPI ignores command-line settings with --config; edit $CONFIG (or set CTX / BATCH / SPLIT / VISION / DRAFT / NGRAM_RAM / PINNED)" >&2
++    echo "run_tabby_qwen4.sh: TabbyAPI ignores command-line settings with --config; edit $CONFIG (or set CTX / BATCH / SPLIT / VISION / DRAFT / NGRAM_RAM / PINNED / CHUNK / RECURRENT_CACHE)" >&2
+     exit 2
+ fi
+ [ -f "$CONFIG" ] || die "no config at $CONFIG"
+@@ -117,9 +119,21 @@
+         tag+=".vis$VISION" ;;
+     *) die "VISION should be 1 (vision tower on) or 0 (off), not $VISION" ;;
+ esac
++if [ -n "${CHUNK:-}" ]; then
++    [[ $CHUNK =~ ^[1-9][0-9]{0,4}$ ]] && [ "$CHUNK" -ge 256 ] && [ "$CHUNK" -le 16384 ] ||
++        die "CHUNK should be a prefill chunk size from 256 to 16384, like 1024 or 2048, not $CHUNK"
++    grep -Eq '^  chunk_size: [0-9]+$' "$CONFIG" || die "$CONFIG has no chunk_size line to change for CHUNK"
++    edits+=(-e "s/^  chunk_size: [0-9]+$/  chunk_size: $CHUNK/")
++    tag+=".c$CHUNK"
++fi
++if [ -n "${RECURRENT_CACHE:-}" ]; then
++    [[ $RECURRENT_CACHE =~ ^[0-9]{1,6}$ ]] || die "RECURRENT_CACHE should be MiB like 1024 or 4096, not $RECURRENT_CACHE"
++    sysmem_rec=$RECURRENT_CACHE
++    tag+=".rc$RECURRENT_CACHE"
++fi
+ if [ -n "$sysmem_rec" ]; then
+     grep -Eq '^  sysmem_recurrent_cache: [0-9]+([[:space:]]*(#.*)?)?$' "$CONFIG" ||
+-        die "$CONFIG has no sysmem_recurrent_cache line to change for CTX=1m"
++        die "$CONFIG has no sysmem_recurrent_cache line to change for CTX=1m or RECURRENT_CACHE"
+     edits+=(-e "s/^  sysmem_recurrent_cache: [0-9]+([[:space:]]*(#.*)?)?$/  sysmem_recurrent_cache: $sysmem_rec/")
+ fi
+ 
+@@ -159,7 +173,7 @@
+     out=$(mktemp "$ROOT/logs/config.qwen4$tag.XXXXXX.yml") || exit 1
+     sed -E "${edits[@]}" "$CONFIG" > "$out" || exit 1
+     CONFIG=$out
+-    echo "run_tabby_qwen4.sh: ${CTX:+context $CTX }${BATCH:+batch $BATCH }${SPLIT:+split $SPLIT }${VISION:+vision $VISION }${sysmem_rec:+recurrent_cache $sysmem_rec }${DRAFT:+draft $DRAFT }${NGRAM_RAM:+ngram_ram $NGRAM_RAM }${PINNED:+pinned $PINNED }($CONFIG)"
++    echo "run_tabby_qwen4.sh: ${CTX:+context $CTX }${BATCH:+batch $BATCH }${SPLIT:+split $SPLIT }${VISION:+vision $VISION }${sysmem_rec:+recurrent_cache $sysmem_rec }${DRAFT:+draft $DRAFT }${NGRAM_RAM:+ngram_ram $NGRAM_RAM }${PINNED:+pinned $PINNED }${CHUNK:+chunk $CHUNK }($CONFIG)"
+ fi
+ # TabbyAPI only passes cpu_moe_split_experts to ExLlamaV3 when it isn't 0, which would let an EXL3_MOE_CPU_SPLIT in
+ # the environment (setup/env.sh, or passed into the container) split the experts anyway
+@@ -171,5 +185,5 @@
+ export EXL3_DEC_Q4W=${EXL3_DEC_Q4W:-0}
+ # run_tabby.sh would turn CTX and BATCH into command-line settings, which --config makes TabbyAPI ignore; the others
+ # are this script's alone
+-unset CTX BATCH SPLIT VISION DRAFT NGRAM_RAM PINNED
++unset CTX BATCH SPLIT VISION DRAFT NGRAM_RAM PINNED CHUNK RECURRENT_CACHE
+ exec "$ROOT/serve/run_tabby.sh" --config "$CONFIG"
+diff -ru a/serve/run_wsl2.sh b/serve/run_wsl2.sh
+--- a/serve/run_wsl2.sh	2026-12-31 00:34:55.909905026 +0530
++++ b/serve/run_wsl2.sh	2026-12-31 00:34:55.911599800 +0530
+@@ -6,9 +6,13 @@
+ #   CTX=64k serve/run_wsl2.sh          CTX, BATCH and extra CLI args work as in serve/run_tabby.sh (qwen38 only)
+ #   MODEL=glimmer serve/run_wsl2.sh    Muse-Glimmer-1.5-30B (3.0 bpw, 128k, DFlash2, chunk_size 1024; env overrides only)
+ #   MODEL=inkling serve/run_wsl2.sh    Inkling 2 Mini (64k, BATCH=1, MTP, chunk_size 1024, reserve 512; env overrides only)
++#   MODEL=qwen4 serve/run_wsl2.sh      Qwen4-35B-A3B, 160 of 256 experts per layer on the CPU. Untested on WSL2
++#   MODEL=nemochonk serve/run_wsl2.sh  NemoChonk-Nano-95B-A7B, 16k context. Untested on WSL2 and may not fit;
++#                                      needs memory=25GB in .wslconfig on a 32 GB PC
+ #
+ # Environment overrides:
+-#   WSL_MEM_MAX          the server's limit on RAM inside WSL, in GB (default: 6 for qwen38, 8 for glimmer/inkling)
++#   WSL_MEM_MAX          the server's limit on RAM inside WSL, in GB (default: 6 for qwen38, 8 for glimmer/inkling,
++#                        14 for qwen4, 23 for nemochonk)
+ #   ALLOW_LOW_MEMORY=1   start even if Windows looks short of memory
+ set -euo pipefail
+ ROOT=$(cd "$(dirname "$0")/.." && pwd)
+@@ -16,6 +20,7 @@
+ die() { echo "run_wsl2.sh: $*" >&2; exit 1; }
+ 
+ [ -e /dev/dxg ] || die "/dev/dxg is missing; on native Linux use serve/run_tabby.sh"
++swap=2G
+ case ${MODEL:-qwen38} in
+     # The example config's 4 GB cache of recurrent states doesn't fit this limit; 1 GB does
+     qwen38)
+@@ -35,7 +40,28 @@
+         export CTX=${CTX:-64k} BATCH=${BATCH:-1} DRAFT=${DRAFT:-mtp}
+         export CHUNK=${CHUNK:-1024} RESERVE=${RESERVE:-512} RECURRENT_CACHE=${RECURRENT_CACHE:-1024}
+         cmd=("$ROOT/serve/run_tabby_inkling.sh" "$@") ;;
+-    *) die "MODEL must be qwen38, glimmer, or inkling, not $MODEL" ;;
++    qwen4)
++        gb=${WSL_MEM_MAX:-14}
++        cfg=${QWEN4_CONFIG:-$ROOT/serve/config.qwen4.yml}
++        # Native Linux run of these settings (2026-12-30): 11.9 GiB VRAM and 12.4 GiB RAM at peak
++        export CTX=${CTX:-128k} BATCH=${BATCH:-1} SPLIT=${SPLIT:-160} VISION=${VISION:-0}
++        export RECURRENT_CACHE=${RECURRENT_CACHE:-1024}
++        cmd=("$ROOT/serve/run_tabby_qwen4.sh" "$@") ;;
++    nemochonk)
++        # Native Linux run of these settings (2026-12-30): 21.6 GiB RAM at peak. SPLIT=320 ran out at 20 GB, and SPLIT=304
++        # didn't fit in VRAM
++        gb=${WSL_MEM_MAX:-23} swap=0
++        cfg=${NEMOCHONK_CONFIG:-$ROOT/serve/config.nemochonk.yml}
++        export CTX=${CTX:-16k} BATCH=${BATCH:-1} SPLIT=${SPLIT:-344} CHUNK=${CHUNK:-512} VISION=${VISION:-0}
++        export RECURRENT_CACHE=${RECURRENT_CACHE:-256}
++        # The expert cache page-locks the CPU experts (18 GiB here). ExLlamaV3's source says WSL2 allows about half of
++        # RAM for that, so it stays off and the experts are ordinary memory
++        export EXL3_MOE_EXPERT_CACHE=${EXL3_MOE_EXPERT_CACHE:-0}
++        # The launcher's own no-swap scope would leave the one with the memory limit; swap is off in that one instead
++        export NOSWAP=0
++        export MALLOC_ARENA_MAX=${MALLOC_ARENA_MAX:-2}
++        cmd=("$ROOT/serve/run_tabby_nemochonk.sh" "$@") ;;
++    *) die "MODEL must be qwen38, glimmer, inkling, qwen4, or nemochonk, not $MODEL" ;;
+ esac
+ [[ $gb =~ ^[1-9][0-9]{0,4}$ ]] || die "WSL_MEM_MAX should be a number of GB, not $gb"
+ 
+@@ -119,8 +145,14 @@
+     [ "${ALLOW_LOW_MEMORY:-}" = 1 ] || die "stopped (ALLOW_LOW_MEMORY=1 starts anyway)"
+ fi
+ 
++if [ "${WSL_ARCH:-gfx1201}" = gfx1200 ]; then wsl_check_9060xt; fi
++if [ -n "${WSL_CAPPED:-}" ]; then
++    # The caller set the limit (experiments/wsl2-moe). Checked rather than believed
++    already_capped "$gb" || die "WSL_CAPPED is set, but this process has no memory limit of $gb GB or less"
++    exec "${cmd[@]}"
++fi
+ if can_cap; then
+-    exec systemd-run --user --scope --quiet -p MemoryMax="${gb}G" -p MemorySwapMax=2G -- "${cmd[@]}"
++    exec systemd-run --user --scope --quiet -p MemoryMax="${gb}G" -p MemorySwapMax="$swap" -- "${cmd[@]}"
+ fi
+ echo "run_wsl2.sh: warning: no systemd user session, so the server runs without a memory limit" >&2
+ exec "${cmd[@]}"
+diff -ru a/setup/setup_wsl2.sh b/setup/setup_wsl2.sh
+--- a/setup/setup_wsl2.sh	2026-12-31 00:34:55.933904659 +0530
++++ b/setup/setup_wsl2.sh	2026-12-31 00:34:55.936279024 +0530
+@@ -9,7 +9,9 @@
+ # Stages: preflight rocm rocdxg verify venv torchfix build tabby models
+ #
+ # Environment overrides:
+-#   MODEL        which weights to download: qwen38 (default), glimmer (3.0 bpw), or inkling
++#   MODEL        which weights to download: qwen38 (default), glimmer (3.0 bpw), inkling, qwen4 or nemochonk (the last two
++#                are untested on WSL2)
++#   MODEL_SRC    folder that already holds the weights (another disk, a network share): check and link them, download nothing
+ #   ROCM_VER     ROCm release from AMD's apt repository (default 7.2.1)
+ #   ROCDXG_VER   librocdxg release matching it (default 1.2.0)
+ #   MAX_JOBS     parallel compile jobs (default: one per 3 GB of the build's memory limit)
+@@ -63,7 +65,10 @@
+         *) die "needs Ubuntu 22.04 or 24.04, not $id" ;;
+     esac
+     case $ROOT/ in /mnt/[a-z]/*) die "this clone is on a Windows drive, where model loading crawls; clone it under ~" ;; esac
+-    case $MODEL in qwen38 | glimmer | glimmer30 | inkling) ;; *) die "MODEL must be qwen38, glimmer, or inkling, not $MODEL" ;; esac
++    case $MODEL in
++        qwen38 | glimmer | glimmer30 | inkling | qwen4 | nemochonk) ;;
++        *) die "MODEL must be qwen38, glimmer, inkling, qwen4, or nemochonk, not $MODEL" ;;
++    esac
+ 
+     ram=$(wsl_ram_gb)
+     echo "RAM in WSL: $ram GB"
+@@ -71,7 +76,7 @@
+     can_cap || warn "no systemd user session: steps will run without memory limits. Set systemd=true in /etc/wsl.conf (docs/wsl2.md)"
+ 
+     local need=22
+-    [ "$MODEL" = qwen38 ] || need=24
++    case $MODEL in qwen38) ;; qwen4) need=30 ;; nemochonk) need=39 ;; *) need=24 ;; esac
+     read -r limit free < <(win_commit) || true
+     if [ -n "$limit" ]; then
+         echo "Windows memory limit (RAM + page files): $limit GB, $free GB free"
+@@ -86,7 +91,11 @@
+     read -r drive disk < <(win_disk) || true
+     if [ -n "$disk" ]; then
+         echo "Windows drive $drive: $disk GB free"
+-        [ "$disk" -ge 60 ] || warn "a first install of $MODEL takes about 60 GB on $drive:"
++        # The runtime and build take about 45 GB; MODEL_SRC keeps the weights off this drive
++        local first=60
++        case $MODEL in qwen4) first=85 ;; nemochonk) first=80 ;; esac
++        [ -z "${MODEL_SRC:-}" ] || first=45
++        [ "$disk" -ge "$first" ] || warn "a first install of $MODEL takes about $first GB on $drive:"
+     fi
+ }
+ 
+@@ -143,10 +152,11 @@
+     say "Checking that ROCm sees the GPU"
+     local out n
+     out=$(/opt/rocm/bin/rocminfo 2>&1) || { tail -n 20 <<<"$out" >&2; die "rocminfo failed (docs/wsl2.md, Problems)"; }
+-    grep -q gfx1201 <<<"$out" || die "ROCm runs but finds no gfx1201 GPU. Update the AMD driver, then run 'wsl --shutdown' in PowerShell"
+-    n=$(grep -cE '^ +Name: +gfx' <<<"$out")
+-    echo "found gfx1201"
+-    [ "$n" -eq 1 ] || warn "$n GPUs visible; if device 0 isn't the RX 9070 XT, set HIP_VISIBLE_DEVICES"
++    grep -Eq "^[[:space:]]*Name:[[:space:]]+$WSL_ARCH([[:space:]]|$)" <<<"$out" ||
++        die "ROCm runs but finds no $WSL_ARCH GPU. Update the AMD driver, then run 'wsl --shutdown' in PowerShell"
++    n=$(grep -cE '^[[:space:]]*Name:[[:space:]]+gfx' <<<"$out")
++    echo "found $WSL_ARCH"
++    [ "$n" -eq 1 ] || warn "$n GPUs visible; if device 0 isn't the intended GPU, set HIP_VISIBLE_DEVICES"
+ }
+ 
+ stage_venv() {
+@@ -184,6 +194,7 @@
+ }
+ 
+ stage_build() {
++    if [ "$WSL_ARCH" = gfx1200 ]; then wsl_check_9060xt; fi
+     # 60% of WSL's RAM, so Windows and the rest of WSL keep some
+     local gb=$(( $(wsl_ram_gb) * 6 / 10 )) jobs
+     [ "$gb" -ge 6 ] || gb=6
+@@ -198,8 +209,39 @@
+     PIP_NO_CACHE_DIR=1 "$ROOT/setup/install_tabby.sh"
+ }
+ 
++# link_models: point models/<name> at the weights in MODEL_SRC after checking that every shard is there
++link_models() {
++    local names name src dst f
++    case $MODEL in
++        qwen4) names=(Qwen4-35B-A3B-EXL3-3.65bpw Qwen4-35B-A3B-DFlash2-bf16) ;;
++        nemochonk) names=(NemoChonk-Nano-95B-A7B-EXL3-SC2.60bpw) ;;
++        qwen38) names=(Qwen3.8-27B-EXL3-SC3.0bpw-H4 Qwen3.8-27B-DFlash2-EXL3-3.0bpw) ;;
++        *) die "MODEL_SRC works with qwen4, nemochonk and qwen38, not $MODEL" ;;
++    esac
++    mkdir -p "$ROOT/models"
++    for name in "${names[@]}"; do
++        src=$MODEL_SRC/$name dst=$ROOT/models/$name
++        [ -f "$src/config.json" ] || die "no $src/config.json"
++        # Not in the shard index
++        [[ $name != Qwen4-*bpw ]] || [ -s "$src/ngram_embedding.safetensors" ] || die "no $src/ngram_embedding.safetensors"
++        if [ -f "$src/model.safetensors.index.json" ]; then
++            while read -r f; do [ -s "$src/$f" ] || die "$src/$f is missing or empty"; done < <(
++                grep -o '"[^"]*\.safetensors"' "$src/model.safetensors.index.json" | tr -d '"' | sort -u)
++        else
++            compgen -G "$src/*.safetensors" >/dev/null || die "no weights in $src"
++        fi
++        if [ -e "$dst" ] && [ ! -L "$dst" ]; then
++            [ "$src" -ef "$dst" ] || die "$dst exists and isn't a link; move it away to use MODEL_SRC"
++        else
++            ln -sfn "$src" "$dst"
++        fi
++        echo "$name: using $src"
++    done
++}
++
+ stage_models() {
+     say "Weights for $MODEL"
++    if [ -n "${MODEL_SRC:-}" ]; then link_models; return; fi
+     case $MODEL in
+         glimmer|glimmer30) capped 3 "$ROOT/serve/glimmer.sh" download ;;
+         *) capped 3 "$ROOT/setup/download_models.sh" "$MODEL" ;;
+diff -ru a/setup/wsl.sh b/setup/wsl.sh
+--- a/setup/wsl.sh	2026-12-31 00:34:55.925904781 +0530
++++ b/setup/wsl.sh	2026-12-31 00:34:55.927934739 +0530
+@@ -1,5 +1,8 @@
+ # WSL2 helpers, sourced by setup/setup_wsl2.sh and serve/run_wsl2.sh. Why they exist: docs/wsl2.md, "Memory".
+ 
++# The local RX 9060 XT package supplies its own target and device check.
++WSL_ARCH=gfx1201
++
+ # win_ps COMMAND: run a PowerShell command on the Windows side; prints nothing if WSL can't start Windows programs
+ win_ps() {
+     local ps
+@@ -9,7 +12,10 @@
+ }
+ 
+ # win_commit: "<limit> <free>" of Windows' commit charge (RAM + page files) in whole GB
++# WIN_COMMIT="<limit> <free>" supplies the numbers when the caller has just read them on the Windows side and Windows
++# programs can't be started from here (experiments/wsl2-moe runs the server in a chroot).
+ win_commit() {
++    if [ -n "${WIN_COMMIT:-}" ]; then echo "$WIN_COMMIT"; return; fi
+     win_ps '$o = Get-CimInstance Win32_OperatingSystem; "{0} {1}" -f [int][math]::Floor($o.TotalVirtualMemorySize/1MB), [int][math]::Floor($o.FreeVirtualMemory/1MB)'
+ }
+ 
+@@ -26,6 +32,14 @@
+ # can_cap: systemd can run a command under a memory limit
+ can_cap() { systemctl --user show-environment >/dev/null 2>&1; }
+ 
++# already_capped GB: this process already runs in a cgroup (v2) whose memory limit is GB or less
++already_capped() {
++    local rel max
++    rel=$(sed -n 's/^0:://p' /proc/self/cgroup 2>/dev/null) || return 1
++    max=$(cat "/sys/fs/cgroup${rel%/}/memory.max" 2>/dev/null) || return 1
++    [[ $max =~ ^[0-9]+$ ]] && [ "$max" -le $(( $1 * 1024 * 1024 * 1024 )) ]
++}
++
+ # capped GB COMMAND...: run COMMAND with RAM, including the file cache it fills, limited to GB
+ capped() {
+     local gb=$1; shift

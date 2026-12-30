@@ -1,0 +1,3 @@
+[
+  {"id": "smoke", "weights": ["Qwen4-35B-A3B-EXL3-3.65bpw", "Qwen4-35B-A3B-DFlash2-bf16"], "env": ["MODEL=qwen4", "CTX=128k", "BATCH=1", "SPLIT=160", "VISION=0"], "effort": "none", "ram_gb": 14, "prompt_tokens": 2000, "soak": true}
+]
