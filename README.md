@@ -47,12 +47,24 @@ That says the software side should work. It says nothing about speed (the 9060 X
 |---|---:|---:|---:|
 | Defaults (4 runs) | 95.5 to 105.7 tok/s | 60 to 62 ms | 880 to 900 tok/s |
 | `EXL3_MOE_HOST_CORES=2` (2 runs) | 129.6, 148.6 tok/s | 44, 39 ms | 1,235, 1,357 tok/s |
-| **`EXL3_MOE_HOST_CORES=3`** | **148.4 tok/s** | 42 ms | **2,909 tok/s** |
+| **`EXL3_MOE_HOST_CORES=3`** (2 runs) | **148.4, 150.1 tok/s** | 42, 39 ms | **2,909, 2,882 tok/s** |
 | `EXL3_MOE_HOST_LPS=1,3,5,7,9,11,13,14,15` | 141.1 tok/s | 42 ms | 2,875 tok/s |
+
+With `EXL3_MOE_HOST_CORES=3` it also found the hidden code in 127,826-token prompts, close to the full context, with 2,475 MiB of VRAM free. On the single coding prompt it did 120 to 128 tok/s. An earlier run of the same settings on Fedora did 146, so a smaller gap is left.
 
 By default ExLlamaV3 gives its CPU experts 7 of the 8 cores and squeezes everything else onto the last one. On WSL2, three extra native threads in the server spin all the time, most likely librocdxg's, which turns GPU packets into Windows submissions in software. They ended up on that same core, and the main thread spent 51% of its time waiting for a CPU.
 
 What it was not: RAM (14 GB was as fast as 16 GB), the GPU waiting for the CPU experts (0.03 ms median per layer), 4K pages (the experts are on 2 MB pages), or reading the n-gram table from the SSD (a 1 GB cache changed nothing). Moving the drafter's codebooks into VRAM didn't clearly help either.
+
+### Qwen3.8 and Inkling
+
+| Model (ExLlamaV3) | Context | Result with 2 GiB of VRAM free |
+|---|---:|---|
+| Qwen3.8 27B, SC 3.0 bpw | 32k | Passed: 178.9 tok/s on the coding prompt, 165.7 median on the 12 tasks, 31,158-token prompt recalled |
+| Qwen3.8 27B, SC 3.0 bpw | 56k, 3 slots | Didn't load, not enough VRAM |
+| Inkling 2 Mini, 3.6 bpw, MTP | 32k and 16k | Failed: loads, then runs out of VRAM |
+
+NemoChonk wasn't tried. It needs more RAM than this PC has to spare in Windows.
 
 tok/s depends on how many drafted tokens each task accepts, so time per step is the steadier number. Raw numbers per run are in [`results/`](results).
 <!-- /results -->
