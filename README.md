@@ -26,7 +26,13 @@ The same PC and settings on Fedora gave 146 tok/s. All three WSL2 runs passed th
 - 12 small coding tasks in a row, checking that each answer is valid Python (`soak.py`)
 - for some, the same recall test close to the full context
 
-Meanwhile `watch.ps1` logs Windows memory, VRAM and free space, and kills the model if C: or Windows' memory gets too low. `report.py` turns a results folder into a table.
+Meanwhile `watch.ps1` logs Windows memory, VRAM and free space, and kills the model if C:, Windows' memory or VRAM gets too low. `report.py` turns a results folder into a table.
+
+## GPU guard and 2 GB of free VRAM
+
+`guard.ps1` runs as its own task and reads the card's sensors every 2 seconds. It shuts WSL down after three bad readings in a row: 90 °C edge, 100 °C hotspot or memory, the fan under 300 rpm with the GPU at 65 °C or more, unreadable sensors, or too little free VRAM. `run.ps1` refuses to start without it.
+
+Every run also keeps 2 GiB of VRAM empty on top of what Windows is using. ExLlamaV3's memory pool can grow until the card is full, so `vram_limit/` caps it, using the same hook as rdna4-lab's Desktop presets. This leaves less room than the same preset has on Linux.
 
 ## The Linux disk stays read-only
 
@@ -45,10 +51,12 @@ You need WSL 2.4 or newer, an administrator PowerShell, about 45 GB of Windows c
 
 1. Build the runtime with [`image/Containerfile`](image/Containerfile) and pack it with [`image/pack.sh`](image/pack.sh). Put `runtime.squashfs` on the Linux drive.
 2. Copy `serve`, `setup` and `bench` from rdna4-lab at commit `fe32170` into `repo/`, then `patch -d repo -p1 < patches/rdna4-lab-wsl2.patch`.
-3. Copy this folder to something like `C:\wsl-moe-exp`, copy `config.example.env` to `config.env` and fill it in.
-4. Check first, then run:
+3. Copy `guard.ps1` to `C:\wsl-moe-guard` and this folder to something like `C:\wsl-moe-exp`, copy `config.example.env` to `config.env` and fill it in.
+4. Start the guard in a second administrator PowerShell and leave it open. 2230 is 2 GiB plus the 177 MiB by which Windows' total for this card is larger than ROCm's. Then check, and run:
 
 ```powershell
+powershell -ExecutionPolicy Bypass -File C:\wsl-moe-guard\guard.ps1 -MinFreeMiB 2230
+
 powershell -ExecutionPolicy Bypass -File C:\wsl-moe-exp\run.ps1 -Check
 powershell -ExecutionPolicy Bypass -File C:\wsl-moe-exp\run.ps1 -Queue experiments\models.json
 ```

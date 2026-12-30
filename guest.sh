@@ -78,6 +78,7 @@ mount_root() {
     cp "$HERE/repo/serve/config.example.yml" "$R/opt/recipe/tabbyAPI/config.yml"
     cp "$HERE"/repo/serve/templates/*.jinja "$R/opt/recipe/tabbyAPI/templates/"
     cp "$HERE/bench.py" "$HERE/soak.py" "$HERE/pinprobe.py" "$R/opt/"; chmod 644 "$R"/opt/*.py
+    cp -r "$HERE/vram_limit" "$R/opt/"; chmod -R a+rX "$R/opt/vram_limit"
     chmod -R a+rX "$R/opt/recipe/serve" "$R/opt/recipe/setup" "$R/opt/recipe/bench"
     mkdir -p "$R/opt/recipe/logs"
     chown 1000:1000 "$R/opt/recipe/logs" "$R/opt/recipe/models"

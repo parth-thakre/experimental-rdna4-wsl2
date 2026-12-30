@@ -5,7 +5,7 @@
 #   -Only a,b       just these experiment ids
 #   -Yes            don't ask before changing .wslconfig (an experiment that sets wsl_memory_gb) or restarting WSL
 # Finished experiments are skipped, so a stopped queue can be started again. Setup: README.md
-param([switch]$Check, [string]$Queue = 'experiments\models.json', [string[]]$Only = @(), [string]$Distro = '', [switch]$Yes)
+param([switch]$Check, [string]$Queue = 'experiments\models.json', [string[]]$Only = @(), [string]$Distro = '', [switch]$Yes, [string]$GuardDir = 'C:\wsl-moe-guard')
 $ErrorActionPreference = 'Continue'
 # Keep the PC awake while this runs; Windows drops the request when the process ends
 Add-Type -Namespace W -Name P -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint f);'
@@ -30,6 +30,13 @@ function FreeGB { [math]::Round((New-Object IO.DriveInfo $env:SystemDrive).Avail
 function Commit {
     $o = Get-CimInstance Win32_OperatingSystem
     '{0} {1}' -f [int][math]::Floor($o.TotalVirtualMemorySize / 1MB), [int][math]::Floor($o.FreeVirtualMemory / 1MB)
+}
+# guard.ps1 must run as its own task: it shuts WSL down if the GPU gets hot, the fan stops or VRAM runs short
+function Halted { Test-Path (Join-Path $GuardDir 'HALTED.txt') }
+function Guard-Problem {
+    if (Halted) { return "the GPU guard stopped WSL: $(Get-Content (Join-Path $GuardDir 'HALTED.txt') -First 1)" }
+    $f = Get-Item (Join-Path $GuardDir 'gpu.csv') -ErrorAction SilentlyContinue
+    if (-not $f -or ((Get-Date) - (Get-Item $f.FullName).LastWriteTime).TotalSeconds -gt 30) { return "the GPU guard isn't running (no fresh $GuardDir\gpu.csv); see README.md" }
 }
 function ToWsl([string]$p) { '/mnt/' + $p.Substring(0, 1).ToLower() + ($p.Substring(2) -replace '\\', '/') }
 
@@ -92,6 +99,11 @@ function Detach-Disk {
 }
 
 function Stop-Guest {
+    if (Halted) {    # don't start WSL again just to clean up
+        & wsl.exe --shutdown
+        if ($script:diskPath) { $script:unsafe = 'the GPU guard shut WSL down, so the write check of the Linux disk could not run' }
+        $script:guestUp = $false; $script:diskPath = $null
+    }
     if ($script:guestUp) {
         Guest stop
         $mounted = [bool]$script:diskPath
@@ -146,17 +158,24 @@ function Run-Experiment($e) {
     try {
         if ((FreeGB) -lt $FloorGB + 2) { throw "only $(FreeGB) GB free on $env:SystemDrive" }
         $script:cap = [int]$e.ram_gb
+        if ($g = Guard-Problem) { $script:unsafe = $g; throw $g }
         Settle
         if ($e.wsl_memory_gb) { Set-Memory ([int]$e.wsl_memory_gb) }
+        # 2 GiB of VRAM stay empty on top of what Windows uses now. The margin is for GPU memory outside PyTorch's pool
+        $cardMiB = 16191; $freeMiB = [int]((Get-Content (Join-Path $GuardDir 'gpu.csv') -Tail 1) -split ',')[6] - 177
+        $margin = if ($e.vram_margin) { [int]$e.vram_margin } else { 1000 }
+        $r.vram_reserve_mib = $cardMiB - $freeMiB + 2048 + $margin; $r.vram_free_before_mib = $freeMiB
+        Note "VRAM: $freeMiB MiB free now, $($r.vram_reserve_mib) MiB kept out of the model's pool"
         Start-Guest
         $w = @($e.weights)
         Guest models $kit.MODEL_DIRS @w; Must 'finding the weights'
         $c = Commit; $r.commit_before = $c
-        $settings = @($e.env)
+        $settings = @($e.env) + "RDNA4_VRAM_RESERVE_MIB=$($r.vram_reserve_mib)" + 'PYTHONPATH=/opt/vram_limit'
         $l0 = Get-Date
         Guest start $id $c @settings
         $deadline = (Get-Date).AddMinutes(12); $s = 'loading'
         while ((Get-Date) -lt $deadline) {
+            if (Halted) { throw (Guard-Problem) }
             $s = GuestLine state
             if ($s -notlike 'loading*') { break }
             Start-Sleep -Seconds 2
@@ -179,6 +198,12 @@ function Run-Experiment($e) {
         foreach ($k in 'commit_used_gb', 'gpu_dedicated_mib', 'gpu_shared_mib') { $r["peak_$k"] = ($rows | ForEach-Object { [double]::Parse($_.$k, [Globalization.CultureInfo]::InvariantCulture) } | Measure-Object -Maximum).Maximum }
         foreach ($k in 'c_free_gb', 'ram_free_gb') { $r["lowest_$k"] = ($rows | ForEach-Object { [double]::Parse($_.$k, [Globalization.CultureInfo]::InvariantCulture) } | Measure-Object -Minimum).Minimum }
     } catch { Warn 'no Windows samples for this experiment' }
+    try {    # the guard's VRAM total is 177 MiB more than ROCm can use, so take that off
+        $g = @(Import-Csv (Join-Path $GuardDir 'gpu.csv') | Where-Object { [datetime]$_.time -ge $t0 })
+        $r.lowest_vram_free_mib = ($g | ForEach-Object { [int]$_.vram_free_mib } | Measure-Object -Minimum).Minimum - 177
+        foreach ($k in 'edge_c', 'hotspot_c', 'mem_c', 'fan_rpm') { $r["peak_$k"] = ($g | ForEach-Object { [int]$_.$k } | Measure-Object -Maximum).Maximum }
+    } catch { Warn 'no GPU guard readings for this experiment' }
+    if (Halted) { $r.passed = $false; $script:unsafe = Guard-Problem }
     [pscustomobject]$r | ConvertTo-Json | Set-Content -Encoding UTF8 "$out\$id-summary.json"
 }
 
@@ -203,6 +228,8 @@ try {
     Note "commit (limit, free): $(Commit) GB"
     if (Test-Path -LiteralPath $wslConfig) { if (-not (Test-Path "$out\wslconfig.original")) { Copy-Item -LiteralPath $wslConfig "$out\wslconfig.original" }; Get-Content -LiteralPath $wslConfig | ForEach-Object { Note ".wslconfig: $_" } } else { Note 'no .wslconfig' }
     $null = Find-LinuxDisk
+    if ($g = Guard-Problem) { throw $g }
+    Note 'GPU guard: running'
     $names = @(& wsl.exe --list --quiet | ForEach-Object { ($_ -replace "`0", '').Trim() } | Where-Object { $_ })
     $script:name = if ($Distro) { $Distro } else { @(@('rdna4-moe', 'Ubuntu-24.04', 'Ubuntu-22.04', 'Ubuntu') | Where-Object { $names -contains $_ })[0] }
     Note $(if ($script:name -and $names -contains $script:name) { "Ubuntu: $($script:name)" } else { 'Ubuntu: none, a small one called rdna4-moe will be installed' })
