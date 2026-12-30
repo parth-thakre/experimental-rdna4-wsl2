@@ -158,7 +158,7 @@ function Settle {    # stop WSL and wait until Windows has its memory and VRAM b
 
 function Run-Experiment($e) {
     $id = $e.id
-    $r = [ordered]@{ id = $id; env = @($e.env); ram_limit_gb = $e.ram_gb; loaded = $false; passed = $false; error = $null }
+    $r = [ordered]@{ id = $id; engine = $(if ($e.engine) { $e.engine } else { 'exllamav3' }); ctx = $e.ctx; slots = $e.slots; batch = $e.batch; env = @($e.env); ram_limit_gb = $e.ram_gb; loaded = $false; passed = $false; error = $null }
     $t0 = Get-Date
     Say "$id ($($e.env -join ' '), at most $($e.ram_gb) GB RAM)"
     try {
@@ -173,12 +173,15 @@ function Run-Experiment($e) {
         $r.vram_reserve_mib = $cardMiB - $freeMiB + 2048 + $margin; $r.vram_free_before_mib = $freeMiB
         Note "VRAM: $freeMiB MiB free now, $($r.vram_reserve_mib) MiB kept out of the model's pool"
         Start-Guest
-        $w = @($e.weights)
-        Guest models $kit.MODEL_DIRS @w; Must 'finding the weights'
+        if ($e.weights) { $w = @($e.weights); Guest models $kit.MODEL_DIRS @w; Must 'finding the weights' }
         $c = Commit; $r.commit_before = $c
         $settings = @($e.env) + "RDNA4_VRAM_RESERVE_MIB=$($r.vram_reserve_mib)" + 'PYTHONPATH=/opt/vram_limit'
         $l0 = Get-Date
-        Guest start $id $c @settings
+        if ($e.engine -eq 'radiance') {
+            # Radiance takes used VRAM off its budget by itself, so its headroom is just the 2 GiB and a margin
+            $settings = @($e.env)
+            Guest start-radiance $id $e.image $e.file (2048 + $margin) $e.ctx $e.slots $e.batch @settings
+        } else { Guest start $id $c @settings }
         $deadline = (Get-Date).AddMinutes(12); $s = 'loading'
         while ((Get-Date) -lt $deadline) {
             if (Halted) { throw (Guard-Problem) }
@@ -198,7 +201,7 @@ function Run-Experiment($e) {
     } catch { $r.error = $_.Exception.Message; Warn $r.error }
     finally { Stop-Guest; Restore-Config }
     $r.disk_untouched = -not $script:unsafe
-    if (Test-Path "$out\STOPPED.txt") { $r.watchdog = (Get-Content "$out\STOPPED.txt" -First 1); Move-Item -Force "$out\STOPPED.txt" "$out\$id-STOPPED.txt" }
+    if (Test-Path "$out\STOPPED.txt") { $r.watchdog = "$(Get-Content "$out\STOPPED.txt" -First 1)"; Move-Item -Force "$out\STOPPED.txt" "$out\$id-STOPPED.txt" }
     try {
         $rows = @(Import-Csv "$out\windows.csv" | Where-Object { [datetime]$_.time -ge $t0 })
         foreach ($k in 'commit_used_gb', 'gpu_dedicated_mib', 'gpu_shared_mib') { $r["peak_$k"] = ($rows | ForEach-Object { [double]::Parse($_.$k, [Globalization.CultureInfo]::InvariantCulture) } | Measure-Object -Maximum).Maximum }

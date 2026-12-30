@@ -1,6 +1,8 @@
 [
  {
   "id": "base-3",
+  "engine": "exllamav3",
+  "settings": {},
   "env": [
    "MODEL=qwen4",
    "CTX=128k",
@@ -15,6 +17,8 @@
   "error": null,
   "coding_tps": 87.91,
   "tasks_median_tps": 103.8,
+  "tasks_median_wall_tps": 72.5,
+  "coding_client_tps": 89.5,
   "tasks_ms_per_step": 60.9,
   "tasks_min_tps": 85.29,
   "tasks_max_tps": 125.37,
@@ -53,6 +57,8 @@
  },
  {
   "id": "host-cb-off",
+  "engine": "exllamav3",
+  "settings": {},
   "env": [
    "MODEL=qwen4",
    "CTX=128k",
@@ -68,6 +74,8 @@
   "error": null,
   "coding_tps": 91.79,
   "tasks_median_tps": 98.7,
+  "tasks_median_wall_tps": 75.3,
+  "coding_client_tps": 92.7,
   "tasks_ms_per_step": 58.2,
   "tasks_min_tps": 82.37,
   "tasks_max_tps": 131.29,
@@ -105,46 +113,9 @@
   "huge_pages_mib": 8484
  },
  {
-  "id": "host-cores-2",
-  "env": [
-   "MODEL=qwen4",
-   "CTX=128k",
-   "BATCH=1",
-   "SPLIT=160",
-   "VISION=0",
-   "EXL3_MOE_HOST_CORES=2"
-  ],
-  "ram_limit_gb": 14,
-  "loaded": false,
-  "load_s": null,
-  "passed": false,
-  "error": "did not load: dead result=exit-code status=1",
-  "coding_tps": null,
-  "tasks_median_tps": null,
-  "tasks_ms_per_step": null,
-  "tasks_min_tps": null,
-  "tasks_max_tps": null,
-  "tasks_ok": 0,
-  "tasks": 0,
-  "task_tps": [],
-  "prefill_tps": null,
-  "prompt_tokens": null,
-  "long_passed": null,
-  "long_prompt_tokens": null,
-  "long_prefill_tps": null,
-  "draft_accepted": null,
-  "lowest_vram_free_mib": 15267,
-  "stopped_by_watchdog": null,
-  "peak_edge_c": 44,
-  "peak_hotspot_c": 45,
-  "peak_mem_c": 66,
-  "lowest_windows_ram_free_gb": 6.6,
-  "vram_reserve_mib": 16035,
-  "out_of_memory": 0,
-  "disk_untouched": true
- },
- {
   "id": "host-cores-3",
+  "engine": "exllamav3",
+  "settings": {},
   "env": [
    "MODEL=qwen4",
    "CTX=128k",
@@ -160,6 +131,8 @@
   "error": null,
   "coding_tps": 120.14,
   "tasks_median_tps": 148.4,
+  "tasks_median_wall_tps": 128.2,
+  "coding_client_tps": 122.8,
   "tasks_ms_per_step": 41.8,
   "tasks_min_tps": 118.41,
   "tasks_max_tps": 209.42,
@@ -198,6 +171,8 @@
  },
  {
   "id": "host-on-all-siblings",
+  "engine": "exllamav3",
+  "settings": {},
   "env": [
    "MODEL=qwen4",
    "CTX=128k",
@@ -213,6 +188,8 @@
   "error": null,
   "coding_tps": 131.09,
   "tasks_median_tps": 141.1,
+  "tasks_median_wall_tps": 127.6,
+  "coding_client_tps": 134.2,
   "tasks_ms_per_step": 42.3,
   "tasks_min_tps": 107.67,
   "tasks_max_tps": 215.72,
@@ -251,6 +228,8 @@
  },
  {
   "id": "host-prof",
+  "engine": "exllamav3",
+  "settings": {},
   "env": [
    "MODEL=qwen4",
    "CTX=128k",
@@ -266,6 +245,8 @@
   "error": null,
   "coding_tps": 92.43,
   "tasks_median_tps": 98.5,
+  "tasks_median_wall_tps": 75.9,
+  "coding_client_tps": 93.4,
   "tasks_ms_per_step": 58.0,
   "tasks_min_tps": 83.56,
   "tasks_max_tps": 136.21,
@@ -304,6 +285,8 @@
  },
  {
   "id": "ngram-cache-1g",
+  "engine": "exllamav3",
+  "settings": {},
   "env": [
    "MODEL=qwen4",
    "CTX=128k",
@@ -319,6 +302,8 @@
   "error": null,
   "coding_tps": 92.17,
   "tasks_median_tps": 99.4,
+  "tasks_median_wall_tps": 73.8,
+  "coding_client_tps": 91.9,
   "tasks_ms_per_step": 60.0,
   "tasks_min_tps": 84.43,
   "tasks_max_tps": 124.55,

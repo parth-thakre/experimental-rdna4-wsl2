@@ -1,29 +1,52 @@
 # experimental-rdna4-wsl2
 
-Running ExLlamaV3 models in **real WSL2 on a Radeon RX 9070 XT**, including Qwen4-35B-A3B with part of the model on the CPU. This is the messy test bench next to [rdna4-lab](https://github.com/parth-thakre/rdna4-lab), which is the thing you should install. Expect rough edges.
+Running ExLlamaV3 and Radiance models in **real WSL2 on a Radeon RX 9070 XT**. This is the messy test bench next to [rdna4-lab](https://github.com/parth-thakre/rdna4-lab), which is the thing you should install. Expect rough edges.
 
 Only tested on one PC: RX 9070 XT, Ryzen 7 9700X, 32 GB RAM, Windows 11 build 26300, WSL 3.0.5, Adrenalin 32.0.32031.5009. The **RX 9060 XT is untested**.
 
 ## Results
 
 <!-- results -->
-### Qwen4-35B-A3B was slow for a boring reason, and there is a one-line fix
+All of this is on the RX 9070 XT with 2 GiB of VRAM kept free. "Passed" means a short chat, two coding answers and two long prompts with a hidden code all came back right, and all 12 small coding tasks were valid Python. I didn't grade the code beyond that.
 
-3.65 bpw, 128k context, 160 of 256 experts per layer on the CPU, DFlash2 drafting, 14 GB RAM limit, 2 GB of VRAM kept free. Every row passed the chat and recall checks, and all 12 coding answers were valid Python.
+### Glimmer: Radiance runs in WSL2, at Linux speed
 
-| Setting | 12 coding tasks, median | Time per decode step | Reading a 24.8k-token prompt |
+Muse-Glimmer 1.5 30B, thinking off, one request at a time.
+
+| Engine | Context | Coding prompt | 12 tasks, median incl. prompt time | Reading a long prompt | Longest prompt passed | Lowest free VRAM |
+|---|---:|---:|---:|---:|---:|---:|
+| Radiance Wave 3 | 32k | **255.6 tok/s** | 253 tok/s | 1,583 tok/s | 22,385 tokens | 2,219 MiB |
+| Radiance Wave 3 | 64k | **250.9 tok/s** | 253 tok/s | 1,578 tok/s | 58,881 tokens | 2,058 MiB |
+
+rdna4-lab measured 252 to 257 tok/s for the same engine and weights on Linux, on other coding prompts. 128k didn't fit with 2 GiB free.
+
+Radiance needs four things to start in WSL2, and `guest.sh` does all of them:
+
+1. AMD's [librocdxg](https://github.com/ROCm/librocdxg) next to its HSA runtime
+2. a few small glibc libraries that Windows' `libdxcore.so` wants and the minimal image leaves out
+3. [`radiance/wslkfd.c`](radiance/wslkfd.c), a tiny preload library. Radiance opens `/dev/kfd` directly, which WSL doesn't have. The library stands in for it and refuses every request, and Radiance then uses the fallbacks it already has
+4. `RADIANCE_AQL_HOST_KARGS=1`, which keeps kernel arguments in normal RAM. I set this to be safe and haven't tried without it
+
+The stock 2.13.0 image also needs the ROCm 7.2 runtime from the Wave 3 image, since its own is newer than librocdxg supports.
+
+ExLlamaV3 with the 3.0 bpw quant did 212 tok/s on the coding prompt, but ran out of memory on the long prompts with 2 GiB free, so it hasn't passed yet.
+
+### Qwen4-35B-A3B: one setting fixes the slowdown
+
+3.65 bpw on ExLlamaV3, 128k context, 160 of 256 experts per layer on the CPU, DFlash2 drafting, 14 GB RAM limit. Every row passed.
+
+| Setting | 12 tasks, median | Time per decode step | Reading a 24.8k-token prompt |
 |---|---:|---:|---:|
-| Defaults (3 runs) | 95.5, 105.7, 103.8 tok/s | 60-62 ms | 880-900 tok/s |
-| `EXL3_MOE_HOST_CORES=3` | **148.4 tok/s** | **42 ms** | **2,909 tok/s** |
+| Defaults (4 runs) | 95.5 to 105.7 tok/s | 60 to 62 ms | 880 to 900 tok/s |
+| `EXL3_MOE_HOST_CORES=2` (2 runs) | 129.6, 148.6 tok/s | 44, 39 ms | 1,235, 1,357 tok/s |
+| **`EXL3_MOE_HOST_CORES=3`** | **148.4 tok/s** | 42 ms | **2,909 tok/s** |
 | `EXL3_MOE_HOST_LPS=1,3,5,7,9,11,13,14,15` | 141.1 tok/s | 42 ms | 2,875 tok/s |
 
-By default ExLlamaV3 gives its CPU experts 7 of the 8 cores and squeezes everything else onto the last one. On WSL2, three extra native threads in the server spin all the time, most likely [librocdxg](https://github.com/ROCm/librocdxg)'s, which turns GPU packets into Windows submissions in software. They ended up on that same core, and the main thread spent 51% of its time waiting for a CPU. Giving the host side more cores fixes it, and the experts barely miss the ones they lose.
-
-tok/s depends on how many drafted tokens each task accepts, so time per step is the steadier number.
+By default ExLlamaV3 gives its CPU experts 7 of the 8 cores and squeezes everything else onto the last one. On WSL2, three extra native threads in the server spin all the time, most likely librocdxg's, which turns GPU packets into Windows submissions in software. They ended up on that same core, and the main thread spent 51% of its time waiting for a CPU.
 
 What it was not: RAM (14 GB was as fast as 16 GB), the GPU waiting for the CPU experts (0.03 ms median per layer), 4K pages (the experts are on 2 MB pages), or reading the n-gram table from the SSD (a 1 GB cache changed nothing). Moving the drafter's codebooks into VRAM didn't clearly help either.
 
-Raw numbers per run are in [`results/`](results).
+tok/s depends on how many drafted tokens each task accepts, so time per step is the steadier number. Raw numbers per run are in [`results/`](results).
 <!-- /results -->
 
 ## How a run works
@@ -55,12 +78,15 @@ This has worked here. It's your disk and your risk, though, so have a backup.
 
 ## Running it
 
+This is a test runner, not an app: it loads a model, measures it and shuts it down.
+
 You need WSL 2.4 or newer, an administrator PowerShell, about 45 GB of Windows commit (RAM plus page file), a btrfs drive with the weights, and the runtime image.
 
 1. Build the runtime with [`image/Containerfile`](image/Containerfile) and pack it with [`image/pack.sh`](image/pack.sh). Put `runtime.squashfs` on the Linux drive.
 2. Copy `serve`, `setup` and `bench` from rdna4-lab at commit `fe32170` into `repo/`, then `patch -d repo -p1 < patches/rdna4-lab-wsl2.patch`.
 3. Copy `guard.ps1` to `C:\wsl-moe-guard` and this folder to something like `C:\wsl-moe-exp`, copy `config.example.env` to `config.env` and fill it in.
-4. Start the guard in a second administrator PowerShell and leave it open. 2230 is 2 GiB plus the 177 MiB by which Windows' total for this card is larger than ROCm's. Then check, and run:
+4. For Radiance, export the [Wave 3 image](https://github.com/parth-thakre/rdna4-lab/blob/main/docs/radiance.md#wave-3) (and the stock one if you want it) with `docker export` to `radiance/glimmer-wave3.tar` and `radiance/glimmer-stock.tar`. Put `librocdxg.so.1.2.2` from AMD's `rocdxg-roct` 1.2.2 package in `radiance/` as `librocdxg-1.2.2.so`, and build `wslkfd.so` with the command at the top of `wslkfd.c`.
+5. Start the guard in a second administrator PowerShell and leave it open. 2230 is 2 GiB plus the 177 MiB by which Windows' total for this card is larger than ROCm's. Then check, and run:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File C:\wsl-moe-guard\guard.ps1 -MinFreeMiB 2230
@@ -73,4 +99,4 @@ If there is no Ubuntu yet, it installs a small one called `rdna4-moe` (about 2 G
 
 ## Credits
 
-[ExLlamaV3](https://github.com/turboderp-org/exllamav3), [TabbyAPI](https://github.com/theroyallab/tabbyAPI), AMD's [librocdxg](https://github.com/ROCm/librocdxg) and [rdna4-lab](https://github.com/parth-thakre/rdna4-lab) do the real work. Scripts here are [MIT](LICENSE).
+[ExLlamaV3](https://github.com/turboderp-org/exllamav3), [TabbyAPI](https://github.com/theroyallab/tabbyAPI), AMD's [librocdxg](https://github.com/ROCm/librocdxg), [Radiance](https://git.radiance.stilldeadco.de/radiance/radiance-ro), [bernardolsp's Wave 3 patches](https://github.com/bernardolsp/rx-9070-xt-local-ai) and [rdna4-lab](https://github.com/parth-thakre/rdna4-lab) do the real work. Scripts here are [MIT](LICENSE).

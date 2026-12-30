@@ -5,3 +5,5 @@ rocminfo.txt
 dmesg.txt
 wslconfig.*
 __pycache__/
+radiance/*.tar
+radiance/*.so

@@ -23,6 +23,8 @@ def ask(name, prompt, max_tokens, timeout = 900):
         body["chat_template_kwargs"] = {"enable_thinking": False}; body["enable_thinking"] = False
     elif effort == "budget0":
         body["reasoning_budget_tokens"] = 0
+    elif effort == "radiance-direct":
+        body["reasoning_effort"] = "none"; body["thinking_token_budget"] = 0
     elif effort:
         body["reasoning_effort"] = effort
     step = res["steps"][name] = {"ok": False}

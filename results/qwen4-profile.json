@@ -1,6 +1,8 @@
 [
  {
   "id": "base-1",
+  "engine": "exllamav3",
+  "settings": {},
   "env": [
    "MODEL=qwen4",
    "CTX=128k",
@@ -15,6 +17,8 @@
   "error": null,
   "coding_tps": 90.07,
   "tasks_median_tps": 95.5,
+  "tasks_median_wall_tps": 74.6,
+  "coding_client_tps": 90.7,
   "tasks_ms_per_step": 61.7,
   "tasks_min_tps": 82.61,
   "tasks_max_tps": 146.83,
@@ -53,6 +57,8 @@
  },
  {
   "id": "base-2",
+  "engine": "exllamav3",
+  "settings": {},
   "env": [
    "MODEL=qwen4",
    "CTX=128k",
@@ -67,6 +73,8 @@
   "error": null,
   "coding_tps": 86.63,
   "tasks_median_tps": 105.7,
+  "tasks_median_wall_tps": 69.5,
+  "coding_client_tps": 87.5,
   "tasks_ms_per_step": 59.9,
   "tasks_min_tps": 79.3,
   "tasks_max_tps": 139.78,
@@ -105,6 +113,8 @@
  },
  {
   "id": "profile",
+  "engine": "exllamav3",
+  "settings": {},
   "env": [
    "MODEL=qwen4",
    "CTX=128k",
@@ -125,6 +135,8 @@
   "error": null,
   "coding_tps": 85.1,
   "tasks_median_tps": 92.2,
+  "tasks_median_wall_tps": 70.5,
+  "coding_client_tps": 85.9,
   "tasks_ms_per_step": 63.5,
   "tasks_min_tps": 82.05,
   "tasks_max_tps": 128.8,

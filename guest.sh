@@ -3,12 +3,13 @@
 # read-only) with a writable overlay kept in this distro. Nothing here writes to the 2 TB disk.
 #   prepare | mount-disk | mount-root RUNTIME | models DIRS NAME... |
 #   gpu | start NAME "LIMIT FREE" [ENV=VALUE...] | state | memtotal | bench NAME TOKENS EFFORT |
+#   start-radiance NAME IMAGE MODEL_FILE HEADROOM CTX SLOTS BATCH [ENV=VALUE...] |
 #   soak NAME EFFORT | sample NAME | stop | pinprobe | unmount
 set -euo pipefail
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 source "$HERE/config.env"
-DISK=/mnt/moe-disk SQ=/mnt/moe-squash R=/mnt/moe-root W=/var/lib/moe LOGS=${MOE_LOGS:-$HERE/logs}
+DISK=/mnt/moe-disk SQ=/mnt/moe-squash R=/mnt/moe-root RR=/mnt/moe-radiance W=/var/lib/moe LOGS=${MOE_LOGS:-$HERE/logs}
 UNIT=moe-server.service
 die() { echo "guest.sh: $*" >&2; exit 1; }
 [ "$(id -u)" = 0 ] || die "run as root"
@@ -124,13 +125,53 @@ start() {
     state
 }
 
+start_radiance() {    # Radiance's own small image (radiance/IMAGE.tar next to this script) instead of the ExLlamaV3 runtime
+    local name=$1 image=$2 file=$3 headroom=$4 ctx=$5 slots=$6 batch=$7 cap=${MEM_GB:?MEM_GB not set} d src= A=$W/radiance/$2; shift 7
+    if [ ! -f "$A/.unpacked" ]; then rm -rf "$A"; mkdir -p "$A"; tar xf "$HERE/radiance/$image.tar" -C "$A"; touch "$A/.unpacked"; fi
+    # AMD's WSL bridge library (from the rocdxg-roct 1.2.2 package); both images' HSA runtimes load it when /dev/dxg is there
+    # The stock image ships a newer HSA runtime than librocdxg 1.2.2 supports, so it borrows Wave 3's ROCm 7.2 one
+    mkdir -p "$A/opt/rocm72"
+    [ -e "$A/opt/rocm72/libhsa-runtime64.so" ] || { tar xf "$HERE/radiance/glimmer-wave3.tar" -C "$A/opt/rocm72" --strip-components=4 --wildcards \
+        ./usr/lib/x86_64-linux-gnu/lib{hsa-runtime64,amdhip64,amd_comgr,elf,drm,drm_amdgpu,numa,rocprofiler-register,z,zstd}.so.*
+        ln -sf libhsa-runtime64.so.1 "$A/opt/rocm72/libhsa-runtime64.so"; }
+    cp "$HERE/radiance/librocdxg-1.2.2.so" "$A/usr/lib/x86_64-linux-gnu/librocdxg.so.1"
+    ln -sf librocdxg.so.1 "$A/usr/lib/x86_64-linux-gnu/librocdxg.so"
+    cp "$HERE/radiance/wslkfd.so" "$A/usr/lib/x86_64-linux-gnu/wslkfd.so"     # radiance/wslkfd.c
+    ln -sf libhsa-runtime64.so.1 "$A/usr/lib/x86_64-linux-gnu/libhsa-runtime64.so"
+    # WSL's libdxcore.so also wants glibc's old stub libraries, which a minimal image leaves out (both are Ubuntu 24.04)
+    for d in libpthread.so.0 libdl.so.2 librt.so.1; do
+        [ -e "$A/usr/lib/x86_64-linux-gnu/$d" ] || cp -L "$R/usr/lib/x86_64-linux-gnu/$d" "$A/usr/lib/x86_64-linux-gnu/$d"
+    done
+    mountpoint -q "$RR" && die "$RR is still mounted"
+    mkdir -p "$RR"; mount --bind "$A" "$RR"
+    for d in dev proc sys; do mount --rbind "/$d" "$RR/$d"; mount --make-rslave "$RR/$d"; done
+    mkdir -p "$RR/usr/lib/wsl" "$RR/models"; mount --rbind /usr/lib/wsl "$RR/usr/lib/wsl"; mount --make-rslave "$RR/usr/lib/wsl"
+    mount -t tmpfs -o mode=1777,size=2g moe-tmp "$RR/tmp"
+    local IFS=:; for d in $RADIANCE_DIRS; do [ -f "$DISK/$d/$file" ] && src=$DISK/$d/$file; done; unset IFS
+    [ -n "$src" ] || die "$file isn't in any of the model folders"
+    touch "$RR/models/glimmer.rad"; mount --bind "$src" "$RR/models/glimmer.rad"; mount -o remount,bind,ro "$RR/models/glimmer.rad"
+    sed "s/^  gpu-headroom-mib: .*/  gpu-headroom-mib: $headroom/; s/^    max-model-len: .*/    max-model-len: $ctx/; s/^    max-num-seqs: .*/    max-num-seqs: $slots/
+         s/^  max-in-flight: .*/  max-in-flight: $slots/; s/^    max-num-batched-tokens: .*/    max-num-batched-tokens: $batch/" "$HERE/radiance/$image.yaml" > "$RR/tmp/radiance.yaml"
+    chmod 644 "$RR/tmp/radiance.yaml"
+    systemctl stop "$UNIT" 2>/dev/null || true
+    systemctl reset-failed "$UNIT" 2>/dev/null || true
+    systemd-run --quiet --unit="$UNIT" -p MemoryMax="${cap}G" -p MemorySwapMax=0 -p OOMPolicy=kill -p LimitMEMLOCK=infinity \
+        -p RemainAfterExit=no -p TimeoutStopSec=40 -p KillMode=mixed \
+        $(for d in HSA_ENABLE_DXG_DETECTION=1 HOME=/tmp XDG_CACHE_HOME=/tmp/.cache GPU_MAX_ALLOC_PERCENT=100 GPU_MAX_HEAP_SIZE=100 \
+            LD_LIBRARY_PATH=/opt/rocm72:/usr/lib/x86_64-linux-gnu:/usr/lib/wsl/lib LD_PRELOAD=/usr/lib/x86_64-linux-gnu/wslkfd.so RADIANCE_AQL_HOST_KARGS=1 "$@"; do echo "--setenv=$d"; done) \
+        /bin/bash -c 'log=$1; shift; exec "$@" >>"$log" 2>&1' moe "$LOGS/$name-server.log" \
+        /usr/sbin/chroot --userspec=1000:1000 "$RR" /opt/radiance/bin/radiance --config /tmp/radiance.yaml
+    sleep 1
+    state
+}
+
 state() {    # one line: ready | loading | dead, then memory numbers
     local s=loading cg v
     if ! systemctl is-active -q "$UNIT"; then
         echo "dead result=$(systemctl show "$UNIT" -p Result --value) status=$(systemctl show "$UNIT" -p ExecMainStatus --value)"
         return
     fi
-    curl -fsS -m 3 http://127.0.0.1:8096/health 2>/dev/null | grep -q healthy && s=ready
+    curl -fsS -m 3 http://127.0.0.1:8096/health 2>/dev/null | grep -Eq 'healthy|"resident"' && s=ready
     cg=/sys/fs/cgroup$(systemctl show "$UNIT" -p ControlGroup --value)
     [[ $(cat "$cg/memory.max" 2>/dev/null) =~ ^[0-9]+$ ]] || { systemctl stop "$UNIT"; echo "dead result=no-memory-limit status=0"; return; }
     v=$(awk '/^(anon|shmem) /{s += $2} END {printf "%d", s / 1048576}' "$cg/memory.stat")
@@ -175,7 +216,7 @@ memtotal() { awk '/MemTotal/{print int($2 / 1024)}' /proc/meminfo; }
 unmount() {
     local m pk a b
     systemctl stop "$UNIT" 2>/dev/null || true
-    for m in "$R" "$SQ"; do
+    for m in "$RR" "$R" "$SQ"; do
         if mountpoint -q "$m"; then umount -R "$m" || { sleep 2; umount -R "$m"; }; fi
     done
     mountpoint -q "$DISK" && umount "$DISK"
